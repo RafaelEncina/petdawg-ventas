@@ -12,7 +12,7 @@ const save = (k, v) => v == null ? localStorage.removeItem(k) : localStorage.set
 let session = load('pd_session');
 let products = [], cart = [], method = null, saleId = null, busy = false;
 let view = 'vender', query = '', cat = 'Todo';
-let period = 'week', anchor = null, stats = null, allTop = false, statsReq = 0;
+let period = session?.role === 'worker' ? 'day' : 'week', anchor = null, stats = null, allTop = false, statsReq = 0;
 
 class ApiError extends Error {}
 async function rpc(fn, args = {}) {
@@ -35,7 +35,7 @@ let tt; const toast = m => { const t = $('#toast'); t.textContent = m; t.classLi
 /* ---------- acceso ---------- */
 let pin = '', workers = [], who = '';
 function endSession() { session = null; save('pd_session', null); cart = []; saveCart(); products = []; stats = null; anchor = null; view = 'vender'; dlg.open && dlg.close(); showLogin(); }
-function startSession(s) { session = s; save('pd_session', s); pin = ''; cart = load('pd_cart') || []; view = 'vender'; boot(); }
+function startSession(s) { session = s; save('pd_session', s); pin = ''; cart = load('pd_cart') || []; view = 'vender'; period = isAdmin() ? 'week' : 'day'; anchor = null; boot(); }
 
 async function showLogin() {
   pin = '';
@@ -87,8 +87,8 @@ async function enter() {
 }
 
 /* ---------- marco ---------- */
-const VIEWS = { vender: 'Vender', productos: 'Productos', equipo: 'Equipo', analitica: 'Analítica' };
 const isAdmin = () => session?.role === 'admin';
+const views = () => isAdmin() ? { vender: 'Vender', productos: 'Productos', equipo: 'Equipo', analitica: 'Analítica' } : { vender: 'Vender', misventas: 'Mis ventas' };
 async function boot() {
   frame();
   $('main').innerHTML = '<p class="empty">Cargando productos…</p>';
@@ -96,12 +96,12 @@ async function boot() {
   catch (e) { if (session) $('main').innerHTML = `<div class="empty"><p>${esc(e.message)}</p><br><button class="btn" data-act="reload">Reintentar</button></div>`; }
 }
 function frame() {
-  app.className = isAdmin() ? 'withnav' : '';
+  app.className = 'withnav';
   app.innerHTML = `<header class="top"><span class="brand">Petdawg</span>
-   ${isAdmin() ? `<nav class="nav" aria-label="Secciones">${Object.entries(VIEWS).map(([k, v]) => `<button data-view="${k}" ${k === view ? 'aria-current="page"' : ''}>${v}</button>`).join('')}</nav>` : ''}
+   <nav class="nav" aria-label="Secciones">${Object.entries(views()).map(([k, v]) => `<button data-view="${k}" ${k === view ? 'aria-current="page"' : ''}>${v}</button>`).join('')}</nav>
    <div class="who"><span>${esc(session.name)}</span><button data-act="logout">Salir</button></div></header><main></main>`;
 }
-function render() { frame(); ({ vender: posView, productos: productsView, equipo: staffView, analitica: statsView })[view](); }
+function render() { frame(); ({ vender: posView, productos: productsView, equipo: staffView, analitica: statsView, misventas: mySalesView })[view](); }
 const pic = p => `<span class="pic" aria-hidden="true">${p.image_url ? `<img src="${esc(p.image_url)}" alt="" loading="lazy">` : esc((p.name || p.k || '?').trim()[0].toUpperCase())}</span>`;
 const priceOf = (p, label) => p.sizes.find(s => s.label === label)?.price ?? p.price;
 function priceText(p) {
@@ -245,25 +245,28 @@ function range() {
   const a = anchor.slice(0, 8) + '01', b = plus(a, 32).slice(0, 8) + '01';
   return { a, b, p: plus(a, -1).slice(0, 8) + '01', label: fmt(a, { month: 'long', year: 'numeric' }), prev: 'Mes anterior' };
 }
+const filters = (r, prev, next) => `<div class="filters"><div class="seg">${[['day', 'Día'], ['week', 'Semana'], ['month', 'Mes']].map(([k, v]) => `<button data-period="${k}" aria-pressed="${k === period}">${v}</button>`).join('')}</div>
+   <div class="pager"><button data-move="-1" aria-label="Período anterior" ${prev ? '' : 'disabled'}>‹</button><b>${esc(r.label)}</b><button data-move="1" aria-label="Período siguiente" ${next ? '' : 'disabled'}>›</button></div><button class="btn sec cal-btn" data-act="calendar"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M3 10h18M8 3v4M16 3v4"/></svg>Calendario</button></div>`;
+const refresh = () => view === 'misventas' ? mySalesView() : statsView();
 // En Día se elige un día; en Semana o Mes se elige una semana completa (lunes a domingo).
 let calMonth = '';
 const monday = s => plus(s, -((D(s).getUTCDay() + 6) % 7));
 function openCalendar() { calMonth = range().a.slice(0, 8) + '01'; if (period === 'week') calMonth = anchor.slice(0, 8) + '01'; dlg.innerHTML = ''; drawCalendar(); dlg.showModal(); }
 function drawCalendar() {
   const byDay = period === 'day', t = today(), next = plus(calMonth, 32).slice(0, 8) + '01', sel = byDay ? anchor : period === 'week' ? monday(anchor) : '';
+  const off = (a, n) => a > t || (view === 'misventas' && !myDays.some(d => d >= a && d < plus(a, n)));
   let rows = '';
   for (let w = monday(calMonth); w < next; w = plus(w, 7)) {
     const days = Array.from({ length: 7 }, (_, i) => plus(w, i)), cls = d => `${d.slice(0, 7) !== calMonth.slice(0, 7) ? 'out ' : ''}${d === t ? 'now' : ''}`;
-    rows += byDay ? `<div class="wk">${days.map(d => `<button data-pick="${d}" class="${cls(d)}" ${d > t ? 'disabled' : ''} aria-pressed="${d === sel}" aria-label="${fmt(d, { weekday: 'long', day: 'numeric', month: 'long' })}">${+d.slice(8)}</button>`).join('')}</div>`
-     : `<button class="wk" data-pick="${w}" ${w > t ? 'disabled' : ''} aria-pressed="${w === sel}" aria-label="Semana del ${fmt(w, { day: 'numeric', month: 'long' })} al ${fmt(days[6], { day: 'numeric', month: 'long' })}">${days.map(d => `<span class="${cls(d)}">${+d.slice(8)}</span>`).join('')}</button>`;
+    rows += byDay ? `<div class="wk">${days.map(d => `<button data-pick="${d}" class="${cls(d)}" ${off(d, 1) ? 'disabled' : ''} aria-pressed="${d === sel}" aria-label="${fmt(d, { weekday: 'long', day: 'numeric', month: 'long' })}">${+d.slice(8)}</button>`).join('')}</div>`
+     : `<button class="wk" data-pick="${w}" ${off(w, 7) ? 'disabled' : ''} aria-pressed="${w === sel}" aria-label="Semana del ${fmt(w, { day: 'numeric', month: 'long' })} al ${fmt(days[6], { day: 'numeric', month: 'long' })}">${days.map(d => `<span class="${cls(d)}">${+d.slice(8)}</span>`).join('')}</button>`;
   }
   dlg.innerHTML = `<h2 id="dlg-title">${byDay ? 'Elige un día' : 'Elige una semana'}</h2><div class="pager cal-h"><button data-cal="-1" aria-label="Mes anterior">‹</button><b aria-live="polite">${esc(fmt(calMonth, { month: 'long', year: 'numeric' }))}</b><button data-cal="1" aria-label="Mes siguiente" ${next > t ? 'disabled' : ''}>›</button></div>
    <div class="cal"><div class="wk names" aria-hidden="true">${['lu', 'ma', 'mi', 'ju', 'vi', 'sá', 'do'].map(d => `<span>${d}</span>`).join('')}</div>${rows}</div><button class="btn sec" data-act="close" style="width:100%">Cancelar</button>`;
 }
 async function statsView() {
   const r = range(), id = ++statsReq;
-  $('main').innerHTML = `<div class="head"><h1>Analítica</h1><div class="filters"><div class="seg">${[['day', 'Día'], ['week', 'Semana'], ['month', 'Mes']].map(([k, v]) => `<button data-period="${k}" aria-pressed="${k === period}">${v}</button>`).join('')}</div>
-   <div class="pager"><button data-move="-1" aria-label="Período anterior">‹</button><b>${esc(r.label)}</b><button data-move="1" aria-label="Período siguiente" ${r.b > today() ? 'disabled' : ''}>›</button></div><button class="btn sec cal-btn" data-act="calendar"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M3 10h18M8 3v4M16 3v4"/></svg>Calendario</button></div></div><div id="dash"><p class="empty">Cargando ventas…</p></div>`;
+  $('main').innerHTML = `<div class="head"><h1>Analítica</h1>${filters(r, true, r.b <= today())}</div><div id="dash"><p class="empty">Cargando ventas…</p></div>`;
   let s; try { s = await call('admin_stats', { p_from: r.a, p_to: r.b, p_prev: r.p }); } catch (e) { if (id === statsReq && $('#dash')) $('#dash').innerHTML = `<div class="empty"><p>${esc(e.message)}</p><br><button class="btn" data-act="restats">Reintentar</button></div>`; return; }
   if (id !== statsReq || !$('#dash')) return;
   stats = s; drawStats(r);
@@ -287,14 +290,56 @@ function drawStats(r) {
    <section class="panel"><h2>Productos más vendidos</h2>${top.length ? `<ol class="bars">${top.map(p => `<li><p><span>${esc(p.k)}</span><b class="num">${p.units} <span class="mute" style="font-weight:500">(${clp(p.total)})</span></b></p><i style="width:${p.units / mx * 100}%"></i></li>`).join('')}</ol>${s.products.length > 10 ? `<button class="btn sec" data-act="alltop" style="margin-top:14px;width:100%">${allTop ? 'Ver solo 10' : `Ver los ${s.products.length}`}</button>` : ''}` : '<p class="mute">Sin ventas vigentes.</p>'}</section>
    <div style="display:grid;gap:18px;align-content:start"><section class="panel"><h2>Forma de pago</h2>${s.total ? `<div class="split">${meth.filter(m => m.total).map(m => `<i style="width:${m.total / s.total * 100}%;background:${m.c}"></i>`).join('')}</div>` : ''}${meth.map((m, i) => `<div class="key"><i style="background:${m.c}"></i>${m.n2} <span class="mute">${plural(cnt(i ? 'efectivo' : 'tarjeta'), 'venta', 'ventas')}</span><b class="num">${clp(m.total)}</b></div>`).join('')}</section>
    <section class="panel"><h2>Ventas por persona</h2><ol class="bars">${s.staff.map(p => `<li><p><span>${esc(p.k)} <span class="mute">${plural(p.n, 'venta', 'ventas')}</span></span><b class="num">${clp(p.total)}</b></p><i style="width:${p.total / sx * 100}%"></i></li>`).join('')}</ol></section></div>
-   <section class="panel wide"><h2>Detalle de ventas</h2>${s.sales.map(saleRow).join('')}</section></div>`;
+   <section class="panel wide"><h2>Detalle de ventas</h2>${s.sales.map(v => saleRow(v)).join('')}</section></div>`;
   drawChart(pts);
 }
-function saleRow(v) {
+function saleRow(v, own) {
   const t = new Date(v.created_at), h = new Intl.DateTimeFormat('es-CL', { timeZone: TZ, hour: '2-digit', minute: '2-digit', hour12: false }).format(t), d = new Intl.DateTimeFormat('es-CL', { timeZone: TZ, day: 'numeric', month: 'short' }).format(t);
   const u = v.items.reduce((a, i) => a + i.qty, 0);
-  return `<details class="sale ${v.voided_at ? 'void' : ''}"><summary><b class="num">${period === 'day' ? h : `${d}, ${h}`}</b><span>${esc(v.staff_name)} <span class="mute">${u} ${u === 1 ? 'producto' : 'productos'}${v.voided_at ? ', anulada' : ''}</span></span><span>${v.method === 'tarjeta' ? 'Tarjeta' : 'Efectivo'}</span><b class="num">${clp(v.total)}</b></summary>
-   <ul>${v.items.map(i => `<li><span>${i.qty} × ${esc(i.name)}${i.size ? ' ' + esc(i.size) : ''}</span><span class="num">${clp(i.qty * i.unit_price)}</span></li>`).join('')}<li><span class="mute">Venta ${v.id}${v.voided_at ? `, anulada por ${esc(v.voided_by)}` : ''}</span></li><li><button class="btn ${v.voided_at ? 'sec' : 'bad'}" data-void="${v.id}" data-on="${v.voided_at ? '' : 1}">${v.voided_at ? 'Restaurar venta' : 'Anular venta'}</button></li></ul></details>`;
+  return `<details class="sale ${v.voided_at ? 'void' : ''}"><summary><b class="num">${period === 'day' ? h : `${d}, ${h}`}</b><span>${own ? '' : esc(v.staff_name) + ' '}<span class="mute">${u} ${u === 1 ? 'producto' : 'productos'}${v.voided_at ? ', anulada' : ''}${v.edited_at ? ', editada' : ''}</span></span><span>${v.method === 'tarjeta' ? 'Tarjeta' : 'Efectivo'}</span><b class="num">${clp(v.total)}</b></summary>
+   <ul>${v.items.map(i => `<li><span>${i.qty} × ${esc(i.name)}${i.size ? ' ' + esc(i.size) : ''}</span><span class="num">${clp(i.qty * i.unit_price)}</span></li>`).join('')}<li><span class="mute">Venta ${v.id}${v.voided_at ? `, anulada por ${esc(v.voided_by)}` : ''}${v.edited_at && !own ? `, total antes de editar: ${clp(v.original_total)}` : ''}</span></li><li>${own ? (dayOf(v) === today() ? `<div class="row"><button class="btn sec" data-esale="${v.id}">Editar</button><button class="btn bad" data-dsale="${v.id}">Borrar</button></div>` : '<span class="mute">Solo se puede cambiar el mismo día.</span>') : `<button class="btn ${v.voided_at ? 'sec' : 'bad'}" data-void="${v.id}" data-on="${v.voided_at ? '' : 1}">${v.voided_at ? 'Restaurar venta' : 'Anular venta'}</button>`}</li></ul></details>`;
+}
+
+/* ---------- mis ventas (trabajador) ---------- */
+let myDays = [], mine = [], edit = null;
+const dayOf = v => new Intl.DateTimeFormat('en-CA', { timeZone: TZ, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(v.created_at));
+async function mySalesView() {
+  const r = range(), id = ++statsReq;
+  $('main').innerHTML = `<div class="head"><h1>Mis ventas</h1>${filters(r, false, false)}</div><div id="mine"><p class="empty">Cargando ventas…</p></div>`;
+  let days, list;
+  try { [days, list] = await Promise.all([call('my_sale_days'), call('my_sales', { p_from: r.a, p_to: r.b })]); }
+  catch (e) { if (id === statsReq && $('#mine')) $('#mine').innerHTML = `<div class="empty"><p>${esc(e.message)}</p><br><button class="btn" data-act="restats">Reintentar</button></div>`; return; }
+  if (id !== statsReq || !$('#mine')) return;
+  myDays = days; mine = list;
+  $('.filters').outerHTML = filters(r, days.some(d => d < r.a), r.b <= today());
+  const units = list.reduce((a, v) => a + v.items.reduce((b, i) => b + i.qty, 0), 0);
+  $('#mine').innerHTML = `<div class="kpis k3 num"><div><small>Total vendido</small><strong>${clp(list.reduce((a, v) => a + v.total, 0))}</strong></div><div><small>Ventas</small><strong>${list.length}</strong></div><div><small>Productos</small><strong>${units}</strong></div></div>
+   <section class="panel">${list.map(v => saleRow(v, true)).join('') || '<p class="empty">No tienes ventas en este período.</p>'}</section>`;
+}
+const editTotal = () => edit.items.reduce((t, l) => t + l.price * l.qty, 0);
+function editSale(v) {
+  edit = { id: v.id, method: v.method, items: v.items.map(i => ({ id: i.product_id, size: i.size, qty: i.qty, price: i.unit_price, name: i.name })), old: v.items };
+  dlg.innerHTML = `<h2 id="dlg-title">Editar venta ${v.id}</h2><form id="saleform" class="form"><div id="elines"></div>
+   <label class="field">Agregar producto<input id="eq" type="search" placeholder="Buscar por nombre o talla" autocomplete="off"></label><div id="eres" class="eres"></div>
+   <div><p style="font-weight:600;margin-bottom:6px">¿Cómo pagó el cliente?</p><div class="seg">${['tarjeta', 'efectivo'].map(m => `<button type="button" data-emethod="${m}" aria-pressed="${m === edit.method}">${m === 'tarjeta' ? 'Tarjeta' : 'Efectivo'}</button>`).join('')}</div></div>
+   <div class="total"><span>Total</span><strong class="num" id="etotal"></strong></div><div class="err" role="alert"></div>
+   <div class="row"><button type="button" class="btn sec" data-act="close">Cancelar</button><button class="btn">Guardar</button></div></form>`;
+  drawEdit(); dlg.showModal();
+}
+function drawEdit() {
+  $('#elines').innerHTML = edit.items.map((l, i) => `<div class="line" style="margin-bottom:10px"><div><b>${esc(l.name)}</b><br><span class="mute">${l.size ? esc(l.size) + ', ' : ''}${clp(l.price)}</span></div><div class="step"><button type="button" data-edec="${i}" aria-label="Quitar uno de ${esc(l.name)}">−</button><b class="num">${l.qty}</b><button type="button" data-einc="${i}" aria-label="Agregar uno de ${esc(l.name)}">+</button></div></div>`).join('') || '<p class="mute">Agrega al menos un producto, o cancela y borra la venta.</p>';
+  $('#etotal').textContent = clp(editTotal()); $('#saleform .btn:not([type=button])').disabled = !edit.items.length;
+}
+function drawEditSearch(q) {
+  const w = norm(q).split(/\s+/).filter(Boolean), out = [];
+  if (w.length) for (const p of products) for (const s of p.sizes.length ? p.sizes : [null]) { const t = norm(p.name + ' ' + (s?.label || '')); if (w.every(x => t.includes(x))) out.push([p, s]); }
+  $('#eres').innerHTML = out.slice(0, 8).map(([p, s]) => `<button type="button" data-eadd="${p.id}" data-label="${esc(s?.label ?? '')}"><span>${esc(p.name)}${s ? ' ' + esc(s.label) : ''}</span><b class="num">${clp(s?.price ?? p.price)}</b></button>`).join('') || (w.length ? '<p class="mute">No hay productos con esa búsqueda.</p>' : '');
+}
+function editAdd(id, size) {
+  const l = edit.items.find(l => l.id === id && (l.size || null) === size);
+  if (l) l.qty = Math.min(99, l.qty + 1);
+  else { const p = products.find(p => p.id === id), o = edit.old.find(i => i.product_id === id && (i.size || null) === size); edit.items.push({ id, size, qty: 1, name: p.name, price: o ? o.unit_price : priceOf(p, size) }); }
+  $('#eq').value = ''; drawEditSearch(''); drawEdit();
 }
 let lastPts;
 function drawChart(pts) {
@@ -321,7 +366,7 @@ const ACT = {
   noimg: b => { draft.image_url = null; draft.file = null; $('#file').value = ''; b.hidden = true; $('#prev').innerHTML = pic({ name: draft.name || '?' }); },
   delprod: () => { const p = draft; confirmBox(`Eliminar ${p.name}`, 'Dejará de aparecer para vender. Las ventas ya registradas se conservan.', 'Eliminar producto', async () => { await call('admin_delete_product', { p_id: p.id }); products = products.filter(x => x.id !== p.id); cleanCart(); dlg.close(); drawProducts(); toast('Producto eliminado'); }); },
   newstaff: () => editStaff(), delstaff: () => { const p = person; confirmBox(`Eliminar a ${p.name}`, 'Perderá el acceso de inmediato. Sus ventas se conservan.', 'Eliminar persona', async () => { await call('admin_delete_staff', { p_id: p.id }); dlg.close(); staffView(); toast('Persona eliminada'); }); },
-  alltop: () => { allTop = !allTop; drawStats(range()); }, restats: statsView, calendar: openCalendar,
+  alltop: () => { allTop = !allTop; drawStats(range()); }, restats: refresh, calendar: openCalendar,
 };
 document.addEventListener('click', ev => {
   const b = ev.target.closest('button'); if (!b) return; const d = b.dataset;
@@ -336,15 +381,21 @@ document.addEventListener('click', ev => {
   else if (d.edit) editProduct(products.find(p => p.id === d.edit));
   else if (d.sdel) { draft.sizes.splice(+d.sdel, 1); drawSizes(); }
   else if (d.staff) editStaff(staff.find(s => s.id === d.staff));
-  else if (d.period) { period = d.period; statsView(); }
-  else if (d.move) { const r = range(); anchor = d.move === '1' ? r.b : plus(r.a, -1); statsView(); }
+  else if (d.period) { period = d.period; refresh(); }
+  else if (d.move) { const r = range(); if (view === 'misventas') anchor = d.move === '1' ? myDays.find(x => x >= r.b) || today() : myDays.findLast(x => x < r.a); else anchor = d.move === '1' ? r.b : plus(r.a, -1); refresh(); }
+  else if (d.esale) editSale(mine.find(v => v.id === +d.esale));
+  else if (d.dsale) { const v = mine.find(v => v.id === +d.dsale); confirmBox(`Borrar venta ${v.id}`, `Se descontarán ${clp(v.total)} de tus ventas. No podrás recuperarla.`, 'Borrar venta', async () => { await call('my_delete_sale', { p_id: v.id }); dlg.close(); mySalesView(); toast('Venta borrada'); }); }
+  else if (d.einc || d.edec) { const i = +(d.einc ?? d.edec), l = edit.items[i]; l.qty = Math.min(99, l.qty + (d.einc ? 1 : -1)); if (l.qty < 1) edit.items.splice(i, 1); drawEdit(); }
+  else if (d.eadd) editAdd(d.eadd, d.label || null);
+  else if (d.emethod) { edit.method = d.emethod; dlg.querySelectorAll('[data-emethod]').forEach(x => x.setAttribute('aria-pressed', x === b)); }
   else if (d.cal) { calMonth = (d.cal === '1' ? plus(calMonth, 32) : plus(calMonth, -1)).slice(0, 8) + '01'; drawCalendar(); $(`[data-cal="${d.cal}"]`, dlg).focus(); }
-  else if (d.pick) { anchor = d.pick; if (period === 'month') period = 'week'; dlg.close(); statsView(); }
+  else if (d.pick) { anchor = d.pick; if (period === 'month') period = 'week'; dlg.close(); refresh(); }
   else if (d.void) { const on = !!d.on, id = +d.void; confirmBox(on ? `Anular venta ${id}` : `Restaurar venta ${id}`, on ? 'Se descontará de los totales. Puedes restaurarla después.' : 'Volverá a sumarse a los totales.', on ? 'Anular venta' : 'Restaurar venta', async () => { await call('admin_void_sale', { p_id: id, p_void: on }); dlg.close(); statsView(); toast(on ? 'Venta anulada' : 'Venta restaurada'); }); }
 });
 document.addEventListener('input', ev => {
   const t = ev.target;
   if (t.id === 'q') { query = t.value; if (query && cat !== 'Todo') { cat = 'Todo'; document.querySelectorAll('[data-cat]').forEach(x => x.setAttribute('aria-pressed', x.dataset.cat === 'Todo')); } drawGrid(); }
+  else if (t.id === 'eq') drawEditSearch(t.value);
   else if (t.id === 'pq') { pq = t.value; drawProducts(); }
   else if (t.dataset.sl) draft.sizes[t.dataset.sl].label = t.value;
   else if (t.dataset.sp) draft.sizes[t.dataset.sp].price = int(t.value);
@@ -373,8 +424,13 @@ document.addEventListener('submit', ev => {
     } else if (f.id === 'staffform') {
       await call('admin_save_staff', { p_id: person.id, p_name: fd.get('name'), p_role: person.me ? 'admin' : fd.get('role'), p_pin: fd.get('pin') || null, p_active: person.id && !person.me ? fd.has('active') : true });
       dlg.close(); staffView(); toast('Persona guardada');
+    } else if (f.id === 'saleform') {
+      try { await call('my_update_sale', { p_id: edit.id, p_method: edit.method, p_items: edit.items.map(l => ({ product_id: l.id, size: l.size, qty: l.qty })), p_expected: editTotal() }); }
+      catch (e) { if (e.code !== 'CATALOG') throw e; products = await call('catalog'); cleanCart(); throw new ApiError('Cambió un producto o precio. Cancela y vuelve a editar la venta.'); }
+      dlg.close(); mySalesView(); toast('Venta actualizada');
     } else if (f.id === 'confirm') await dlg._fn();
   });
 });
 
 if (session) { cart = load('pd_cart') || []; boot(); } else showLogin();
+document.addEventListener('keydown', ev => { if (ev.target.id === 'eq' && ev.key === 'Enter') ev.preventDefault(); });
