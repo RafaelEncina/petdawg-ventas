@@ -245,10 +245,25 @@ function range() {
   const a = anchor.slice(0, 8) + '01', b = plus(a, 32).slice(0, 8) + '01';
   return { a, b, p: plus(a, -1).slice(0, 8) + '01', label: fmt(a, { month: 'long', year: 'numeric' }), prev: 'Mes anterior' };
 }
+// En Día se elige un día; en Semana o Mes se elige una semana completa (lunes a domingo).
+let calMonth = '';
+const monday = s => plus(s, -((D(s).getUTCDay() + 6) % 7));
+function openCalendar() { calMonth = range().a.slice(0, 8) + '01'; if (period === 'week') calMonth = anchor.slice(0, 8) + '01'; dlg.innerHTML = ''; drawCalendar(); dlg.showModal(); }
+function drawCalendar() {
+  const byDay = period === 'day', t = today(), next = plus(calMonth, 32).slice(0, 8) + '01', sel = byDay ? anchor : period === 'week' ? monday(anchor) : '';
+  let rows = '';
+  for (let w = monday(calMonth); w < next; w = plus(w, 7)) {
+    const days = Array.from({ length: 7 }, (_, i) => plus(w, i)), cls = d => `${d.slice(0, 7) !== calMonth.slice(0, 7) ? 'out ' : ''}${d === t ? 'now' : ''}`;
+    rows += byDay ? `<div class="wk">${days.map(d => `<button data-pick="${d}" class="${cls(d)}" ${d > t ? 'disabled' : ''} aria-pressed="${d === sel}" aria-label="${fmt(d, { weekday: 'long', day: 'numeric', month: 'long' })}">${+d.slice(8)}</button>`).join('')}</div>`
+     : `<button class="wk" data-pick="${w}" ${w > t ? 'disabled' : ''} aria-pressed="${w === sel}" aria-label="Semana del ${fmt(w, { day: 'numeric', month: 'long' })} al ${fmt(days[6], { day: 'numeric', month: 'long' })}">${days.map(d => `<span class="${cls(d)}">${+d.slice(8)}</span>`).join('')}</button>`;
+  }
+  dlg.innerHTML = `<h2 id="dlg-title">${byDay ? 'Elige un día' : 'Elige una semana'}</h2><div class="pager cal-h"><button data-cal="-1" aria-label="Mes anterior">‹</button><b aria-live="polite">${esc(fmt(calMonth, { month: 'long', year: 'numeric' }))}</b><button data-cal="1" aria-label="Mes siguiente" ${next > t ? 'disabled' : ''}>›</button></div>
+   <div class="cal"><div class="wk names" aria-hidden="true">${['lu', 'ma', 'mi', 'ju', 'vi', 'sá', 'do'].map(d => `<span>${d}</span>`).join('')}</div>${rows}</div><button class="btn sec" data-act="close" style="width:100%">Cancelar</button>`;
+}
 async function statsView() {
   const r = range(), id = ++statsReq;
   $('main').innerHTML = `<div class="head"><h1>Analítica</h1><div class="filters"><div class="seg">${[['day', 'Día'], ['week', 'Semana'], ['month', 'Mes']].map(([k, v]) => `<button data-period="${k}" aria-pressed="${k === period}">${v}</button>`).join('')}</div>
-   <div class="pager"><button data-move="-1" aria-label="Período anterior">‹</button><b>${esc(r.label)}</b><button data-move="1" aria-label="Período siguiente" ${r.b > today() ? 'disabled' : ''}>›</button></div></div></div><div id="dash"><p class="empty">Cargando ventas…</p></div>`;
+   <div class="pager"><button data-move="-1" aria-label="Período anterior">‹</button><b>${esc(r.label)}</b><button data-move="1" aria-label="Período siguiente" ${r.b > today() ? 'disabled' : ''}>›</button></div><button class="btn sec cal-btn" data-act="calendar"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M3 10h18M8 3v4M16 3v4"/></svg>Calendario</button></div></div><div id="dash"><p class="empty">Cargando ventas…</p></div>`;
   let s; try { s = await call('admin_stats', { p_from: r.a, p_to: r.b, p_prev: r.p }); } catch (e) { if (id === statsReq && $('#dash')) $('#dash').innerHTML = `<div class="empty"><p>${esc(e.message)}</p><br><button class="btn" data-act="restats">Reintentar</button></div>`; return; }
   if (id !== statsReq || !$('#dash')) return;
   stats = s; drawStats(r);
@@ -306,7 +321,7 @@ const ACT = {
   noimg: b => { draft.image_url = null; draft.file = null; $('#file').value = ''; b.hidden = true; $('#prev').innerHTML = pic({ name: draft.name || '?' }); },
   delprod: () => { const p = draft; confirmBox(`Eliminar ${p.name}`, 'Dejará de aparecer para vender. Las ventas ya registradas se conservan.', 'Eliminar producto', async () => { await call('admin_delete_product', { p_id: p.id }); products = products.filter(x => x.id !== p.id); cleanCart(); dlg.close(); drawProducts(); toast('Producto eliminado'); }); },
   newstaff: () => editStaff(), delstaff: () => { const p = person; confirmBox(`Eliminar a ${p.name}`, 'Perderá el acceso de inmediato. Sus ventas se conservan.', 'Eliminar persona', async () => { await call('admin_delete_staff', { p_id: p.id }); dlg.close(); staffView(); toast('Persona eliminada'); }); },
-  alltop: () => { allTop = !allTop; drawStats(range()); }, restats: statsView,
+  alltop: () => { allTop = !allTop; drawStats(range()); }, restats: statsView, calendar: openCalendar,
 };
 document.addEventListener('click', ev => {
   const b = ev.target.closest('button'); if (!b) return; const d = b.dataset;
@@ -323,6 +338,8 @@ document.addEventListener('click', ev => {
   else if (d.staff) editStaff(staff.find(s => s.id === d.staff));
   else if (d.period) { period = d.period; statsView(); }
   else if (d.move) { const r = range(); anchor = d.move === '1' ? r.b : plus(r.a, -1); statsView(); }
+  else if (d.cal) { calMonth = (d.cal === '1' ? plus(calMonth, 32) : plus(calMonth, -1)).slice(0, 8) + '01'; drawCalendar(); $(`[data-cal="${d.cal}"]`, dlg).focus(); }
+  else if (d.pick) { anchor = d.pick; if (period === 'month') period = 'week'; dlg.close(); statsView(); }
   else if (d.void) { const on = !!d.on, id = +d.void; confirmBox(on ? `Anular venta ${id}` : `Restaurar venta ${id}`, on ? 'Se descontará de los totales. Puedes restaurarla después.' : 'Volverá a sumarse a los totales.', on ? 'Anular venta' : 'Restaurar venta', async () => { await call('admin_void_sale', { p_id: id, p_void: on }); dlg.close(); statsView(); toast(on ? 'Venta anulada' : 'Venta restaurada'); }); }
 });
 document.addEventListener('input', ev => {
