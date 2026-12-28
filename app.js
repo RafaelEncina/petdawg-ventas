@@ -55,14 +55,14 @@ function workerLogin(msg = '') {
   if (!workers.some(w => w.id === who)) who = workers.length === 1 ? workers[0].id : '';
   $('.login-in').innerHTML = `<h1>Petdawg</h1>
    ${workers.length ? `<label class="field">Nombre<select id="who"><option value="">Elige tu nombre</option>${workers.map(w => `<option value="${w.id}" ${w.id === who ? 'selected' : ''}>${esc(w.name)}</option>`).join('')}</select></label>
-   <div><p style="margin-bottom:10px;font-weight:600">Clave</p><div class="dots" role="img" aria-label="0 caracteres ingresados">${'<i></i>'.repeat(8)}</div></div>
+   <div><p style="margin-bottom:10px;font-weight:600">Clave</p><div class="dots" role="img" aria-label="0 caracteres ingresados"></div></div>
    <div class="err" role="alert">${esc(msg)}</div>
    <div class="pad">${[1, 2, 3, 4, 5, 6, 7, 8, 9, '#', 0].map(k => `<button data-key="${k}" ${k === '#' ? 'aria-label="Gato"' : ''}>${k}</button>`).join('')}<button data-key="del" aria-label="Borrar"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5h11v14H9l-6-7zM12 9.500l5 5M17 9.500l-5 5"/></svg></button></div>
    <button class="btn go" data-act="enter" disabled>Entrar</button>` : `<p>Aún no hay trabajadores. Entra como admin y agrégalos en Equipo.</p>`}
    <button class="link" data-act="admin">Acceso admin</button>`;
 }
 function drawPin() {
-  const d = $('.dots'); [...d.children].forEach((i, n) => i.classList.toggle('on', n < pin.length));
+  const d = $('.dots'); while (d.children.length > pin.length) d.lastChild.remove(); while (d.children.length < pin.length) d.append(document.createElement('i'));
   d.setAttribute('aria-label', `${pin.length} caracteres ingresados`);
   $('[data-act=enter]').disabled = pin.length < 4 || !who;
 }
@@ -82,7 +82,7 @@ async function enter() {
   $('[data-act=enter]').disabled = true;
   try {
     const r = await rpc('login', { p_pin: pin, p_staff_id: who });
-    if (r.error) { workerLogin(r.error); $('.dots').classList.add('shake'); } else startSession(r);
+    if (r.error) { workerLogin(r.error); $('.login .err').classList.add('shake'); } else startSession(r);
   } catch (e) { workerLogin(e.message); } finally { busy = false; }
 }
 

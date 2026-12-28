@@ -32,9 +32,9 @@ button:disabled{opacity:.5;cursor:default}
 .login .err{color:#fff;text-align:center}
 .login :focus-visible{outline-color:var(--ball)}
 .dots{display:flex;justify-content:center;gap:12px;height:16px}
-.dots i{width:14px;height:14px;border:2px solid #fff;border-radius:50%}
-.dots i.on{background:var(--ball);border-color:var(--ball)}
-.dots.shake{animation:shake .35s}
+.dots i{width:14px;height:14px;background:var(--ball);border-radius:50%;animation:pop .15s}
+@keyframes pop{from{transform:scale(0)}}
+.err.shake{animation:shake .35s}
 @keyframes shake{25%{transform:translateX(-9px)}60%{transform:translateX(8px)}}
 .pad{display:grid;grid-template-columns:repeat(3,72px);gap:12px 22px;justify-content:center}
 .pad button{height:72px;border-radius:50%;background:#ffffff26;font:600 29px var(--disp);color:#fff;user-select:none}
